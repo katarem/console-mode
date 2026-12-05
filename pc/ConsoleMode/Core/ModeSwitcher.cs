@@ -1,4 +1,5 @@
 using ConsoleMode.Native;
+using Microsoft.Win32;
 
 namespace ConsoleMode.Core;
 
@@ -10,10 +11,23 @@ public sealed class ModeSwitcher
     private readonly AppSettings _settings;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile bool _busy;
+    private readonly long _startedAt = Environment.TickCount64;
+    private long _lastResumeAt = -1;
 
     public ModeSwitcher(AppSettings settings)
     {
         _settings = settings;
+        // The switcher lives as long as the app, so there is no need to unsubscribe.
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+    }
+
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Resume)
+        {
+            Interlocked.Exchange(ref _lastResumeAt, Environment.TickCount64);
+            Log.Info("The PC woke up: for 2 minutes mode switches wait longer for their devices");
+        }
     }
 
     /// <summary>Se dispara desde un hilo en segundo plano cada vez que cambia el modo o el estado "ocupado".</summary>
@@ -138,20 +152,32 @@ public sealed class ModeSwitcher
     }
 
     /// <summary>
-    /// Cuánto se espera a que aparezcan la pantalla y los dispositivos de audio del modo. Al encender el PC desde el
-    /// móvil, el cambio llega nada más arrancar: la TV aún está despertando por HDMI y los auriculares Bluetooth
-    /// reconectándose, y Windows rechaza el cambio o no los encuentra. Se reintenta cada segundo hasta este tiempo.
+    /// How long to wait for the mode's display and audio devices (retrying every second): short normally, long right
+    /// after the PC starts or wakes up. See <see cref="DeviceWaitPolicy"/>.
     /// </summary>
-    private static readonly TimeSpan DeviceWait = TimeSpan.FromSeconds(40);
+    private TimeSpan DeviceWait()
+    {
+        var now = Environment.TickCount64;
+        var lastResume = Interlocked.Read(ref _lastResumeAt);
+        var wait = DeviceWaitPolicy.For(
+            TimeSpan.FromMilliseconds(now),
+            TimeSpan.FromMilliseconds(now - _startedAt),
+            lastResume < 0 ? null : TimeSpan.FromMilliseconds(now - lastResume));
+        if (wait == DeviceWaitPolicy.Long)
+        {
+            Log.Info($"The PC has just started or woken up: waiting up to {wait.TotalSeconds:0} s for the mode's devices");
+        }
+        return wait;
+    }
 
     /// <summary>
     /// La pantalla y el audio a la vez, esperando a que aparezcan. Tras la pantalla se llama a
     /// <paramref name="afterDisplay"/> (abrir el frontal) sin esperar al audio. La salida de audio va antes que la de
     /// comunicaciones, porque también cambia la de comunicaciones; el micrófono va por su cuenta.
     /// </summary>
-    private static async Task ApplyProfileAsync(ModeProfile profile, List<string> errors, Func<Task>? afterDisplay = null)
+    private async Task ApplyProfileAsync(ModeProfile profile, List<string> errors, Func<Task>? afterDisplay = null)
     {
-        var deadline = DateTime.UtcNow + DeviceWait;
+        var deadline = DateTime.UtcNow + DeviceWait();
 
         var output = Task.Run(async () => new[]
         {
