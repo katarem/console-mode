@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using ConsoleMode.Core;
 
 namespace ConsoleMode.Native;
@@ -180,6 +181,8 @@ public static class GameProcesses
 /// <summary>
 /// Procesos en marcha y quién abrió a quién, para saber si una ventana es de un juego: los programas permitidos y todo lo
 /// que desciende de ellos. Un proceso que se apunta como permitido lo sigue siendo aunque se cierre el que lo abrió.
+/// Programs installed in a game store library (<see cref="GameLibraries"/>) are allowed too, with everything they open,
+/// so a game is still recognised when the launcher stub that started it exited before a snapshot could see it.
 /// </summary>
 internal sealed class ProcessTree
 {
@@ -187,6 +190,12 @@ internal sealed class ProcessTree
 
     /// <summary>Procesos permitidos y su hora de inicio (0 si no se puede saber), para no confundirlos si Windows reutiliza el pid.</summary>
     private readonly Dictionary<int, long> _allowed = new();
+
+    /// <summary>
+    /// Whether each process runs from a game library, keyed by pid and checked against its name in case the pid is
+    /// reused: the executable path is only queried once per process.
+    /// </summary>
+    private readonly Dictionary<int, (string Name, bool InLibrary)> _libraryCache = new();
 
     public string? NameOf(int pid) => _names.TryGetValue(pid, out var name) ? name : null;
 
@@ -197,6 +206,10 @@ internal sealed class ProcessTree
         var roots = new HashSet<string>(allowedPrograms.Where(p => p.Length > 0), StringComparer.OrdinalIgnoreCase);
         var processes = Snapshot();
         _names = processes.ToDictionary(p => p.Pid, p => p.Name);
+        foreach (var pid in _libraryCache.Keys.Where(pid => !_names.ContainsKey(pid)).ToList())
+        {
+            _libraryCache.Remove(pid);
+        }
 
         // Fuera los que se han cerrado y los pid que ya son de otro proceso.
         foreach (var (pid, start) in _allowed.ToList())
@@ -219,7 +232,7 @@ internal sealed class ProcessTree
                 {
                     continue;
                 }
-                if (roots.Contains(p.Name))
+                if (roots.Contains(p.Name) || IsInGameLibrary(p.Pid, p.Name))
                 {
                     _allowed[p.Pid] = StartTime(p.Pid);
                     added = true;
@@ -236,6 +249,37 @@ internal sealed class ProcessTree
                 }
             }
         } while (added);
+    }
+
+    private bool IsInGameLibrary(int pid, string name)
+    {
+        if (_libraryCache.TryGetValue(pid, out var cached) && cached.Name == name)
+        {
+            return cached.InLibrary;
+        }
+        var inLibrary = GameLibraries.Contains(ExecutablePath(pid));
+        _libraryCache[pid] = (name, inLibrary);
+        return inLibrary;
+    }
+
+    /// <summary>Full path of the process executable, or null if Windows does not let us read it (protected or closed).</summary>
+    private static string? ExecutablePath(int pid)
+    {
+        var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)pid);
+        if (process == IntPtr.Zero)
+        {
+            return null;
+        }
+        try
+        {
+            var buffer = new StringBuilder(1024);
+            var size = buffer.Capacity;
+            return QueryFullProcessImageNameW(process, 0, buffer, ref size) ? buffer.ToString(0, size) : null;
+        }
+        finally
+        {
+            CloseHandle(process);
+        }
     }
 
     private static List<(int Pid, int Parent, string Name)> Snapshot()
@@ -309,6 +353,9 @@ internal sealed class ProcessTree
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr OpenProcess(uint access, bool inheritHandle, uint processId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder exeName, ref int size);
 
     [DllImport("kernel32.dll")]
     private static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);

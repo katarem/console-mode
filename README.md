@@ -197,8 +197,12 @@ En *Modo consola → Frontal y ventanas*, activa **Modo inmersivo**, o actívalo
   de tareas) que quieres ver igualmente, junto con lo que abran. En el registro
   (`%APPDATA%\ConsoleMode\console-mode.log`) queda apuntada cada ventana que se oculta, con el nombre de su programa.
 
-Cómo distingue un juego: es un proceso abierto por el frontal o por una tienda (o por otro proceso abierto por ellos).
-Un juego que abras desde el escritorio o desde un acceso directo no lo es: ábrelo desde el frontal o añádelo a
+Cómo distingue un juego: es un proceso abierto por el frontal o por una tienda (o por otro proceso abierto por ellos),
+o un programa instalado en una biblioteca de juegos, junto con lo que abra: `steamapps\common` (cualquier biblioteca de
+Steam), `Epic Games`, `GOG Games`, `GOG Galaxy\Games`, `XboxGames`, `EA Games` o `Ubisoft Game Launcher\games`. Así se
+reconoce aunque pase por un lanzador intermedio que se cierra enseguida. Si una ventana se llega a ocultar antes de
+reconocer su juego, vuelve a verse sola en cuanto se reconoce (en un segundo como mucho). Un juego instalado en otra
+carpeta y abierto desde el escritorio o desde un acceso directo no lo es: ábrelo desde el frontal o añádelo a
 *Permitir también*.
 
 Windows no deja impedir que otro programa cree ventanas sin inyectar código en todos los procesos (los antitrampas lo
@@ -283,7 +287,7 @@ carpeta.
 | Acción | Cómo |
 |---|---|
 | Pantalla principal | `QueryDisplayConfig` para identificar cada monitor de forma estable (nombre EDID y ruta del dispositivo) y `ChangeDisplaySettingsEx` con `CDS_SET_PRIMARY`, recolocando todos los monitores para que el nuevo principal quede en (0,0). |
-| Audio predeterminado | Interfaz COM `IPolicyConfig` (la misma que usa el panel de Sonido de Windows), para los roles consola, multimedia y comunicaciones (la salida de comunicaciones del modo, si la hay, cambia solo ese rol después). Volumen y silencio con `IAudioEndpointVolume` (NAudio). El audio se cambia después de la pantalla y se reintenta unos segundos, porque la salida HDMI de una TV puede tardar en aparecer. |
+| Audio predeterminado | Interfaz COM `IPolicyConfig` (la misma que usa el panel de Sonido de Windows), para los roles consola, multimedia y comunicaciones (la salida de comunicaciones del modo, si la hay, cambia solo ese rol después). Volumen y silencio con `IAudioEndpointVolume` (NAudio). El audio se cambia después de la pantalla. Si falta la pantalla o un dispositivo de audio del modo, se reintenta cada segundo durante 5 s y se avisa del error; en los 2 minutos siguientes a encender o despertar el PC (o a abrir Console Mode), hasta 40 s, porque la salida HDMI de una TV o unos auriculares Bluetooth pueden tardar en aparecer. |
 | Abrir Big Picture | `steam://open/bigpicture`, abierto a través del escritorio de Windows (como un doble clic; ver «Otros frontales»). |
 | Colocar Big Picture | Se busca la ventana de `steamwebhelper` cuyo título contiene «Big Picture» (Steam puede separar las palabras con un espacio de no separación, U+00A0) y se mueve con `SetWindowPos` al rectángulo de la pantalla elegida. |
 | Cerrar Big Picture | `steam://close/bigpicture`. Si no responde, se envía `WM_CLOSE` a la ventana. |
