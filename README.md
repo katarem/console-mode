@@ -197,8 +197,12 @@ En *Modo consola → Frontal y ventanas*, activa **Modo inmersivo**, o actívalo
   de tareas) que quieres ver igualmente, junto con lo que abran. En el registro
   (`%APPDATA%\ConsoleMode\console-mode.log`) queda apuntada cada ventana que se oculta, con el nombre de su programa.
 
-Cómo distingue un juego: es un proceso abierto por el frontal o por una tienda (o por otro proceso abierto por ellos).
-Un juego que abras desde el escritorio o desde un acceso directo no lo es: ábrelo desde el frontal o añádelo a
+Cómo distingue un juego: es un proceso abierto por el frontal o por una tienda (o por otro proceso abierto por ellos),
+o un programa instalado en una biblioteca de juegos, junto con lo que abra: `steamapps\common` (cualquier biblioteca de
+Steam), `Epic Games`, `GOG Games`, `GOG Galaxy\Games`, `XboxGames`, `EA Games` o `Ubisoft Game Launcher\games`. Así se
+reconoce aunque pase por un lanzador intermedio que se cierra enseguida. Si una ventana se llega a ocultar antes de
+reconocer su juego, vuelve a verse sola en cuanto se reconoce (en un segundo como mucho). Un juego instalado en otra
+carpeta y abierto desde el escritorio o desde un acceso directo no lo es: ábrelo desde el frontal o añádelo a
 *Permitir también*.
 
 Windows no deja impedir que otro programa cree ventanas sin inyectar código en todos los procesos (los antitrampas lo

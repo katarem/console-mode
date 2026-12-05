@@ -59,9 +59,9 @@ public sealed class ImmersiveGuard : IDisposable
             SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, IntPtr.Zero, _callback, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS),
         };
 
-        // Se olvidan las ventanas ocultas que ya se han cerrado.
-        _refreshTimer = new System.Windows.Forms.Timer { Interval = 5000 };
-        _refreshTimer.Tick += (_, _) => _hidden.RemoveWhere(hwnd => !IsWindow(hwnd));
+        // Every second: forget hidden windows that were closed and show again those that turn out to be a game's.
+        _refreshTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        _refreshTimer.Tick += (_, _) => RefreshHidden();
         _refreshTimer.Start();
         _focusTimer.Tick += (_, _) => RestoreGameFocus();
 
@@ -177,6 +177,46 @@ public sealed class ImmersiveGuard : IDisposable
         {
             // Al ocultar la ventana activa, Windows suele activar la que había debajo (el juego). Si no, se le devuelve
             // el foco al juego o al frontal.
+            _focusTimer.Start();
+        }
+    }
+
+    /// <summary>
+    /// A window can be hidden before its process is recognised as a game (for instance, the tree snapshot had not seen
+    /// the game yet). As soon as it is, the window is shown again and brought to the front.
+    /// </summary>
+    private void RefreshHidden()
+    {
+        _hidden.RemoveWhere(hwnd => !IsWindow(hwnd));
+        if (_hidden.Count == 0)
+        {
+            return;
+        }
+
+        var processes = GameProcesses.TrackedTree();
+        var restored = IntPtr.Zero;
+        foreach (var hwnd in _hidden.ToList())
+        {
+            GetWindowThreadProcessId(hwnd, out var pid);
+            if (pid == 0 || !processes.IsAllowed((int)pid))
+            {
+                continue;
+            }
+            _hidden.Remove(hwnd);
+            ShowWindowAsync(hwnd, SW_SHOWNA);
+            Log.Info($"Immersive mode: showing {WindowFocus.Describe(hwnd)} again, its process is a game");
+            restored = hwnd;
+        }
+        if (restored == IntPtr.Zero)
+        {
+            return;
+        }
+
+        // ShowWindowAsync has not run yet: the focus timer gives the game its window back once it is visible, unless a
+        // game or the overlay has the focus.
+        _lastGameWindow = restored;
+        if (!_focusTimer.Enabled)
+        {
             _focusTimer.Start();
         }
     }
