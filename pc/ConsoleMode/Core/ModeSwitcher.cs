@@ -1,5 +1,4 @@
 using ConsoleMode.Native;
-using Microsoft.Win32;
 
 namespace ConsoleMode.Core;
 
@@ -13,21 +12,27 @@ public sealed class ModeSwitcher
     private volatile bool _busy;
     private readonly long _startedAt = Environment.TickCount64;
     private long _lastResumeAt = -1;
+    private readonly ResumeWatcher? _resumeWatcher;
 
     public ModeSwitcher(AppSettings settings)
     {
         _settings = settings;
-        // The switcher lives as long as the app, so there is no need to unsubscribe.
-        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        try
+        {
+            // The switcher lives as long as the app, so the watcher is never disposed.
+            _resumeWatcher = new ResumeWatcher();
+            _resumeWatcher.Resumed += OnResumed;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Cannot detect when the PC wakes up: after a wake the devices only get the short wait", ex);
+        }
     }
 
-    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    private void OnResumed()
     {
-        if (e.Mode == PowerModes.Resume)
-        {
-            Interlocked.Exchange(ref _lastResumeAt, Environment.TickCount64);
-            Log.Info("The PC woke up: for 2 minutes mode switches wait longer for their devices");
-        }
+        Interlocked.Exchange(ref _lastResumeAt, Environment.TickCount64);
+        Log.Info("The PC woke up: for 2 minutes mode switches wait longer for their devices");
     }
 
     /// <summary>Se dispara desde un hilo en segundo plano cada vez que cambia el modo o el estado "ocupado".</summary>

@@ -46,6 +46,12 @@ public sealed class ImmersiveGuard : IDisposable
     private readonly System.Windows.Forms.Timer _focusTimer = new() { Interval = 150 };
     private IntPtr _lastGameWindow;
 
+    /// <summary>Brings a window that was shown again to the front once ShowWindowAsync has made it visible.</summary>
+    private readonly System.Windows.Forms.Timer _restoreTimer = new() { Interval = 150 };
+    private IntPtr _restoredWindow;
+    private int _restoreAttempts;
+    private const int MaxRestoreAttempts = 10;
+
     /// <summary>
     /// Hay que crearlo en el hilo de UI: los avisos de Windows llegan por su cola de mensajes. Lo que se deja ver lo
     /// decide <see cref="GameProcesses"/>, que se mantiene al día mientras dure.
@@ -64,6 +70,7 @@ public sealed class ImmersiveGuard : IDisposable
         _refreshTimer.Tick += (_, _) => RefreshHidden();
         _refreshTimer.Start();
         _focusTimer.Tick += (_, _) => RestoreGameFocus();
+        _restoreTimer.Tick += (_, _) => ActivateRestoredWindow();
 
         Current = this;
         Log.Info("Modo consola inmersivo activado: solo se verán el frontal, los juegos y el overlay");
@@ -89,6 +96,7 @@ public sealed class ImmersiveGuard : IDisposable
         }
         _refreshTimer.Dispose();
         _focusTimer.Dispose();
+        _restoreTimer.Dispose();
         if (Current == this)
         {
             Current = null;
@@ -154,6 +162,12 @@ public sealed class ImmersiveGuard : IDisposable
             }
         }
 
+        return Classify(hwnd, (int)pid, name, processes);
+    }
+
+    /// <summary>Decision for a visible window of another process, shared with the check of the hidden windows.</summary>
+    private static Verdict Classify(IntPtr hwnd, int pid, string name, ProcessTree processes)
+    {
         if (string.Equals(name, "explorer", StringComparison.OrdinalIgnoreCase))
         {
             return ExplorerFolderClasses.Contains(WindowFocus.ClassNameOf(hwnd)) ? Verdict.Hide : Verdict.Ignore;
@@ -162,7 +176,7 @@ public sealed class ImmersiveGuard : IDisposable
         {
             return Verdict.Ignore;
         }
-        return processes.IsAllowed((int)pid) ? Verdict.Game : Verdict.Hide;
+        return processes.IsAllowed(pid) ? Verdict.Game : Verdict.Hide;
     }
 
     private void Hide(IntPtr hwnd)
@@ -198,7 +212,8 @@ public sealed class ImmersiveGuard : IDisposable
         foreach (var hwnd in _hidden.ToList())
         {
             GetWindowThreadProcessId(hwnd, out var pid);
-            if (pid == 0 || !processes.IsAllowed((int)pid))
+            var name = pid == 0 ? null : processes.NameOf((int)pid);
+            if (name == null || Classify(hwnd, (int)pid, name, processes) != Verdict.Game)
             {
                 continue;
             }
@@ -212,12 +227,32 @@ public sealed class ImmersiveGuard : IDisposable
             return;
         }
 
-        // ShowWindowAsync has not run yet: the focus timer gives the game its window back once it is visible, unless a
-        // game or the overlay has the focus.
         _lastGameWindow = restored;
-        if (!_focusTimer.Enabled)
+        _restoredWindow = restored;
+        _restoreAttempts = 0;
+        _restoreTimer.Start();
+    }
+
+    /// <summary>
+    /// The game was launched to be played, so its window goes in front of the frontend as soon as it is visible
+    /// (ShowWindowAsync is not immediate). Only the overlay keeps the focus.
+    /// </summary>
+    private void ActivateRestoredWindow()
+    {
+        if (Current != this || !IsWindow(_restoredWindow) || ++_restoreAttempts > MaxRestoreAttempts)
         {
-            _focusTimer.Start();
+            _restoreTimer.Stop();
+            return;
+        }
+        if (!IsWindowVisible(_restoredWindow))
+        {
+            return;
+        }
+        _restoreTimer.Stop();
+        GetWindowThreadProcessId(GetForegroundWindow(), out var foregroundPid);
+        if (foregroundPid != _ownProcessId)
+        {
+            WindowFocus.Activate(_restoredWindow);
         }
     }
 
